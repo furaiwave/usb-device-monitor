@@ -1,0 +1,28 @@
+{
+  "name": "usb-device-monitor",
+  "version": "1.0.0",
+  "description": "USB Device Control System with Whitelist, BadUSB Protection, and Admin Panel",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/start-all.js",
+    "dev:frontend": "cd frontend && npm run dev",
+    "dev:backend": "cd backend && cargo run",
+    "build:frontend": "cd frontend && npm run build",
+    "build:backend": "cd backend && cargo build --release",
+    "db:init": "node scripts/init-db.js",
+    "db:migrate": "node scripts/migrate.js",
+    "test:badusb": "node scripts/test-badusb.js"
+  },
+  "dependencies": {
+    "mysql2": "^3.9.0",
+    "dotenv": "^16.3.1",
+    "concurrently": "^8.2.2",
+    "wait-on": "^7.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

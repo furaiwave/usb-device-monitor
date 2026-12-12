@@ -1,0 +1,261 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Backend Tests
+  backend-test:
+    name: Backend Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./backend
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libusb-1.0-0-dev pkg-config
+      
+      - name: Check formatting
+        run: cargo fmt --check
+      
+      - name: Run clippy
+        run: cargo clippy -- -D warnings
+      
+      - name: Build
+        run: cargo build --release
+      
+      - name: Run tests
+        run: cargo test
+        env:
+          DATABASE_URL: mysql://test:test@localhost:3306/test
+      
+      - name: Upload binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-monitor-backend
+          path: target/release/usb-device-monitor
+          retention-days: 7
+
+  # Frontend Tests
+  frontend-test:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./frontend
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Install dependencies
+        run: npm ci
+      
+      - name: Run lint
+        run: npm run lint 2>/dev/null || echo "No lint script"
+      
+      - name: Build
+        run: npm run build
+      
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: usb-monitor-frontend
+          path: ../backend/static
+          retention-days: 7
+
+  # Integration Test
+  integration-test:
+    name: Integration Test
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-test]
+    defaults:
+      run:
+        working-directory: ./
+    
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpassword
+          MYSQL_DATABASE: usb_monitor
+          MYSQL_USER: usb_monitor
+          MYSQL_PASSWORD: usb_monitor
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -prootpassword"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Download backend
+        uses: actions/download-artifact@v4
+        with:
+          name: usb-monitor-backend
+          path: ./backend/target/release
+      
+      - name: Make binary executable
+        run: chmod +x ./backend/target/release/usb-device-monitor
+      
+      - name: Initialize database
+        run: |
+          sleep 10  # Wait for MySQL to be ready
+          node scripts/init-db.js
+        env:
+          DB_HOST: localhost
+          DB_PORT: 3306
+          DB_USER: root
+          DB_PASSWORD: rootpassword
+          DB_NAME: usb_monitor
+      
+      - name: Start backend
+        run: |
+          ./backend/target/release/usb-device-monitor &
+          sleep 5
+        env:
+          DATABASE_URL: mysql://usb_monitor:usb_monitor@localhost:3306/usb_monitor
+          API_ADDR: 0.0.0.0:8080
+          RUST_LOG: info
+      
+      - name: Test API health
+        run: |
+          for i in {1..10}; do
+            if curl -f http://localhost:8080/health; then
+              echo "API is healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API failed to start"
+          exit 1
+      
+      - name: Test API endpoints
+        run: |
+          # Test whitelist
+          curl -X POST http://localhost:8080/api/whitelist \
+            -H "Content-Type: application/json" \
+            -d '{"vid":"1234","pid":"5678","description":"Test device"}'
+          
+          # Test events
+          curl http://localhost:8080/api/events
+          
+          # Test stats
+          curl http://localhost:8080/api/events/stats
+      
+      - name: Run BadUSB tests
+        run: node scripts/test-badusb.js
+        env:
+          DB_HOST: localhost
+          DB_PORT: 3306
+          DB_USER: usb_monitor
+          DB_PASSWORD: usb_monitor
+          DB_NAME: usb_monitor
+
+  # Docker Build
+  docker-build:
+    name: Docker Build
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-test]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      
+      - name: Build and push backend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/usb-monitor-backend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      
+      - name: Build and push frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./frontend
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/usb-monitor-frontend:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # Release
+  release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    needs: [backend-test, frontend-test, integration-test]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Download backend
+        uses: actions/download-artifact@v4
+        with:
+          name: usb-monitor-backend
+          path: ./release/backend
+      
+      - name: Download frontend
+        uses: actions/download-artifact@v4
+        with:
+          name: usb-monitor-frontend
+          path: ./release/frontend
+      
+      - name: Create release archive
+        run: |
+          cd release
+          tar -czf usb-monitor-${{ github.ref_name }}-linux.tar.gz backend usb-monitor
+          zip -r usb-monitor-${{ github.ref_name }}-windows.zip backend usb-monitor
+      
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: |
+            release/usb-monitor-${{ github.ref_name }}-linux.tar.gz
+            release/usb-monitor-${{ github.ref_name }}-windows.zip
+          generate_release_notes: true

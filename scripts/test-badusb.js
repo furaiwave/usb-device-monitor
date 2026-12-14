@@ -15,7 +15,10 @@ const DB_CONFIG = {
   database: process.env.DB_NAME || 'usb_monitor',
 };
 
-const { v4: uuidv4 } = require('uuid');
+// MySQL 8 password exchange without TLS is only acceptable when nothing can sit in between
+DB_CONFIG.allowPublicKeyRetrieval = ['localhost', '127.0.0.1', '::1'].includes(DB_CONFIG.host);
+
+const { randomUUID } = require('crypto');
 
 async function runBadUsbTests() {
   console.log('╔══════════════════════════════════════════════════════════════╗');
@@ -267,15 +270,14 @@ async function runBadUsbTests() {
 }
 
 async function simulateDeviceEvent(connection, eventData) {
-  const eventId = uuidv4();
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const eventId = randomUUID();
 
   // Insert device event
   await connection.execute(
     `INSERT INTO device_events 
      (id, event_type, vid, pid, serial_number, device_class, device_subclass, device_protocol,
-      manufacturer, product, interfaces_json, action_taken, user_name, computer_name, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      manufacturer, product, interfaces_json, action_taken, user_name, computer_name, details)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       eventId,
       eventData.event_type,
@@ -292,20 +294,19 @@ async function simulateDeviceEvent(connection, eventData) {
       eventData.user_name,
       eventData.computer_name,
       eventData.details,
-      now,
     ]
   );
 
   // Simulate BadUSB detections based on interfaces
   const interfaces = JSON.parse(eventData.interfaces_json);
-  const detections = analyzeForBadUsb(interfaces);
+  const detections = analyzeForBadUsb(interfaces, eventData.device_class);
   
   for (const detection of detections) {
-    const detId = uuidv4();
+    const detId = randomUUID();
     await connection.execute(
       `INSERT INTO badusb_detections 
-       (id, event_id, expected_class, actual_class, expected_subclass, actual_subclass, description, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, event_id, expected_class, actual_class, expected_subclass, actual_subclass, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [
         detId,
         eventId,
@@ -314,7 +315,6 @@ async function simulateDeviceEvent(connection, eventData) {
         detection.expected_subclass,
         detection.actual_subclass,
         detection.description,
-        now,
       ]
     );
   }
@@ -322,7 +322,7 @@ async function simulateDeviceEvent(connection, eventData) {
   return eventId;
 }
 
-function analyzeForBadUsb(interfaces) {
+function analyzeForBadUsb(interfaces, deviceClass) {
   const detections = [];
   const classNames = {
     1: 'Audio', 2: 'Communication', 3: 'HID', 5: 'Physical',
@@ -348,7 +348,7 @@ function analyzeForBadUsb(interfaces) {
   }
 
   // Check for vendor-specific with HID keyboard
-  const hasVendorSpecific = interfaces.some(i => i.interface_class === 0xFF);
+  const hasVendorSpecific = deviceClass === '0xFF';
   if (hasVendorSpecific && hidKeyboards.length > 0) {
     detections.push({
       expected_class: 'Vendor Specific',

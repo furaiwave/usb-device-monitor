@@ -11,6 +11,10 @@ A comprehensive USB device control system for Windows/Linux that enforces whitel
 - **Admin Panel**: Vue.js dashboard for monitoring, managing whitelist, and reviewing quarantined devices
 - **Single Command Startup**: `npm start` launches everything (MySQL, Rust backend, Vue frontend)
 
+> **Limitation:** the service detects and records devices, but it does not yet disable them
+> in the operating system. "Blocked" and "quarantined" are records and decisions in the audit
+> log; a blocked device keeps working until you unplug it or block it with OS policies.
+
 ## Architecture
 
 ```
@@ -46,6 +50,9 @@ A comprehensive USB device control system for Windows/Linux that enforces whitel
 git clone <repository-url>
 cd usb-device-monitor
 
+# Install the dependencies of the startup scripts
+npm install
+
 # Copy environment template and customize
 cp .env.example .env
 # Edit .env with your database credentials
@@ -80,7 +87,8 @@ DB_USER=usb_monitor
 DB_PASSWORD=usb_monitor
 
 # Backend
-API_ADDR=0.0.0.0:8080
+# The API has no authentication, keep it on localhost
+API_ADDR=127.0.0.1:8080
 RUST_LOG=info,usb_device_monitor=debug
 
 # USB Monitor
@@ -125,8 +133,7 @@ The system detects these attack patterns:
 | **Too Many Interfaces** | Enumeration attack / descriptor fuzzing |
 
 When detected:
-- Event logged as `suspicious`
-- Device blocked or quarantined (configurable)
+- Event logged as `suspicious` (with `AUTO_BLOCK_SUSPICIOUS=false` the findings are only attached to the event)
 - Detailed analysis stored in `badusb_detections` table
 - Visible in Admin Panel → **BadUSB Detections**
 
@@ -160,10 +167,8 @@ When detected:
 - Expected vs actual class comparison
 
 ### Settings
-- Toggle quarantine mode
-- Configure auto-block for suspicious devices
-- Database/API configuration
-- Danger zone: clear events, reset whitelist, restart service
+- Read-only view of the configuration the running backend uses
+- Change values in `.env` and restart the backend
 
 ## API Reference
 
@@ -171,6 +176,7 @@ When detected:
 ```
 GET    /api/whitelist              # List all entries
 POST   /api/whitelist              # Add entry
+PUT    /api/whitelist/:id          # Update entry
 DELETE /api/whitelist/:id          # Remove entry
 ```
 
@@ -179,6 +185,9 @@ DELETE /api/whitelist/:id          # Remove entry
 GET /api/events                    # List events (with filters)
 GET /api/events/:id                # Get event details
 GET /api/events/stats              # Statistics summary
+GET /api/events/timeline           # Hourly counts for the last 24 hours
+GET /api/devices                   # Devices plugged in right now
+GET /api/settings                  # Effective configuration (no credentials)
 ```
 
 ### Quarantine Actions
@@ -190,6 +199,7 @@ POST /api/quarantine/:id/whitelist # Add to whitelist
 
 ### BadUSB
 ```
+GET /api/badusb                    # Latest detections
 GET /api/badusb/:event_id          # Get detections for event
 ```
 
@@ -259,29 +269,6 @@ nssm install USBMonitor "C:\path\to\usb-device-monitor.exe"
 nssm set USBMonitor AppDirectory "C:\path\to\backend"
 nssm set USBMonitor AppEnvironmentExtra DATABASE_URL=mysql://...
 nssm start USBMonitor
-```
-
-### Docker Production
-
-```yaml
-# docker-compose.prod.yml
-version: '3.8'
-services:
-  mysql:
-    # ... same as docker-compose.yml
-  
-  backend:
-    build: ./backend
-    ports: ["8080:8080"]
-    env_file: .env
-    depends_on: [mysql]
-    restart: unless-stopped
-  
-  frontend:
-    build: ./frontend
-    ports: ["3000:80"]
-    depends_on: [backend]
-    restart: unless-stopped
 ```
 
 ## Troubleshooting

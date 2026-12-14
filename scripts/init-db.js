@@ -5,17 +5,66 @@
  */
 
 require('dotenv').config();
+const { randomUUID } = require('crypto');
 const mysql = require('mysql2/promise');
 
 const DB_CONFIG = {
   host: process.env.DB_HOST || 'localhost',
-  port: parseInt(process.env.DB_PORT || '3306'),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'rootpassword',
+  port: parseInt(process.env.DB_PORT || '3306', 10),
+  user: process.env.DB_USER || 'usb_monitor',
+  password: process.env.DB_PASSWORD || 'usb_monitor',
   database: process.env.DB_NAME || 'usb_monitor',
-  // For initial creation, connect without database
-  multipleStatements: true,
 };
+
+// MySQL 8 password exchange without TLS is only acceptable when nothing can sit in between
+DB_CONFIG.allowPublicKeyRetrieval = ['localhost', '127.0.0.1', '::1'].includes(DB_CONFIG.host);
+
+// Only used to create the database and the application user
+const ADMIN = {
+  user: process.env.DB_ROOT_USER || 'root',
+  password: process.env.DB_ROOT_PASSWORD || 'rootpassword',
+};
+
+// A freshly started MySQL container accepts TCP connections before it is ready
+async function connect(config, attempts = 30) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await mysql.createConnection(config);
+    } catch (error) {
+      const notReady = ['ECONNREFUSED', 'ECONNRESET', 'PROTOCOL_CONNECTION_LOST'].includes(error.code);
+      if (!notReady || attempt >= attempts) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+}
+
+async function prepareServer() {
+  let admin;
+  try {
+    admin = await connect({
+      host: DB_CONFIG.host,
+      port: DB_CONFIG.port,
+      user: ADMIN.user,
+      password: ADMIN.password,
+      allowPublicKeyRetrieval: DB_CONFIG.allowPublicKeyRetrieval,
+    });
+    const database = admin.escapeId(DB_CONFIG.database);
+    await admin.query(
+      `CREATE DATABASE IF NOT EXISTS ${database} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+    );
+    if (DB_CONFIG.user !== 'root' && DB_CONFIG.user !== ADMIN.user) {
+      const user = `${admin.escape(DB_CONFIG.user)}@'%'`;
+      await admin.query(`CREATE USER IF NOT EXISTS ${user} IDENTIFIED BY ${admin.escape(DB_CONFIG.password)}`);
+      await admin.query(`GRANT ALL PRIVILEGES ON ${database}.* TO ${user}`);
+    }
+    console.log(`Database '${DB_CONFIG.database}' and user '${DB_CONFIG.user}' verified`);
+  } catch (error) {
+    // Not fatal: the database may already be set up by an administrator
+    console.warn(`Skipping server setup (no administrator access): ${error.message}`);
+  } finally {
+    if (admin) await admin.end();
+  }
+}
 
 async function initializeDatabase() {
   console.log('Initializing database...');
@@ -24,57 +73,22 @@ async function initializeDatabase() {
   console.log(`User: ${DB_CONFIG.user}`);
 
   let connection;
-  
+
   try {
-    // First, connect without database to create it
-    const rootConnection = await mysql.createConnection({
-      host: DB_CONFIG.host,
-      port: DB_CONFIG.port,
-      user: DB_CONFIG.user,
-      password: DB_CONFIG.password,
-      multipleStatements: true,
-    });
+    await prepareServer();
 
-    // Create database if not exists
-    await rootConnection.execute(`
-      CREATE DATABASE IF NOT EXISTS \`${DB_CONFIG.database}\` 
-      CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci
-    `);
-    console.log(`Database '${DB_CONFIG.database}' created/verified`);
-
-    // Create user if not exists (for non-root access)
-    await rootConnection.execute(`
-      CREATE USER IF NOT EXISTS '${DB_CONFIG.user}'@'%' IDENTIFIED BY '${DB_CONFIG.password}'
-    `);
-    
-    // Grant privileges
-    await rootConnection.execute(`
-      GRANT ALL PRIVILEGES ON \`${DB_CONFIG.database}\`.* TO '${DB_CONFIG.user}'@'%'
-    `);
-    await rootConnection.execute('FLUSH PRIVILEGES');
-    console.log(`User '${DB_CONFIG.user}' created/verified with privileges`);
-
-    await rootConnection.end();
-
-    // Now connect to the database and create tables
-    connection = await mysql.createConnection(DB_CONFIG);
+    connection = await connect(DB_CONFIG);
     console.log('Connected to database');
 
-    // Create tables
     await createTables(connection);
     console.log('All tables created successfully');
 
-    // Insert default whitelist entries
     await insertDefaultWhitelist(connection);
-    console.log('Default whitelist entries inserted');
 
     console.log('\nDatabase initialization completed successfully!');
-    console.log('\nConnection string:');
-    console.log(`mysql://${DB_CONFIG.user}:${DB_CONFIG.password}@${DB_CONFIG.host}:${DB_CONFIG.port}/${DB_CONFIG.database}`);
-
   } catch (error) {
     console.error('Database initialization failed:', error.message);
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
     if (connection) await connection.end();
   }
@@ -151,6 +165,14 @@ async function createTables(connection) {
 }
 
 async function insertDefaultWhitelist(connection) {
+  // Seed an empty table only: re-adding on every start would bring back entries
+  // the administrator removed, and NULL serials are not covered by the unique key
+  const [[{ count }]] = await connection.query('SELECT COUNT(*) AS count FROM `whitelist`');
+  if (count > 0) {
+    console.log('Whitelist already has entries, leaving it unchanged');
+    return;
+  }
+
   // Common trusted devices - user should customize these
   const defaultEntries = [
     // Example: Generic HID devices (keyboards, mice) - wildcard serial
@@ -166,23 +188,13 @@ async function insertDefaultWhitelist(connection) {
   ];
 
   for (const entry of defaultEntries) {
-    const id = generateUuid();
-    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    
     await connection.execute(
-      `INSERT IGNORE INTO \`whitelist\` (id, vid, pid, serial_number, description, added_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, entry.vid, entry.pid, entry.serial, entry.desc, entry.added, now, now]
+      `INSERT INTO \`whitelist\` (id, vid, pid, serial_number, description, added_by)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [randomUUID(), entry.vid, entry.pid, entry.serial, entry.desc, entry.added]
     );
   }
-}
-
-function generateUuid() {
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
-    const r = Math.random() * 16 | 0;
-    const v = c === 'x' ? r : (r & 0x3 | 0x8);
-    return v.toString(16);
-  });
+  console.log('Default whitelist entries inserted');
 }
 
 // Run initialization

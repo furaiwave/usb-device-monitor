@@ -1,6 +1,6 @@
 use anyhow::Result;
-use sqlx::{MySql, Pool, MySqlPool};
-use tracing::{info, error};
+use sqlx::{MySql, MySqlPool, Pool};
+use tracing::info;
 
 pub type DbPool = Pool<MySql>;
 
@@ -21,7 +21,7 @@ impl Database {
 
     pub async fn migrate(&self) -> Result<()> {
         info!("Running database migrations");
-        
+
         // Create tables
         sqlx::query(
             r#"
@@ -36,7 +36,7 @@ impl Database {
                 `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 UNIQUE KEY `uk_vid_pid_serial` (`vid`, `pid`, `serial_number`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-            "#
+            "#,
         )
         .execute(&self.pool)
         .await?;
@@ -81,7 +81,7 @@ impl Database {
                 `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (`event_id`) REFERENCES `device_events`(`id`) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-            "#
+            "#,
         )
         .execute(&self.pool)
         .await?;
@@ -100,7 +100,7 @@ impl Database {
                 FOREIGN KEY (`event_id`) REFERENCES `device_events`(`id`) ON DELETE CASCADE,
                 INDEX `idx_event_id` (`event_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-            "#
+            "#,
         )
         .execute(&self.pool)
         .await?;

@@ -5,15 +5,14 @@ edition = "2021"
 
 [dependencies]
 # USB device detection
-libusb = { version = "0.3", features = ["async"] }
 rusb = "0.9"
 
 # Database
-sqlx = { version = "0.7", features = ["runtime-tokio", "mysql", "chrono", "uuid", "macros"] }
-mysql = "24.0"
+sqlx = { version = "0.7", features = ["runtime-tokio", "mysql", "chrono", "uuid", "macros", "json"] }
 
 # Async runtime
 tokio = { version = "1.32", features = ["full"] }
+futures = "0.3"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -34,14 +33,9 @@ whoami = "1.4"
 
 # HTTP server for API
 axum = { version = "0.7", features = ["macros"] }
-tower-http = { version = "0.5", features = ["cors", "trace"] }
-hyper = { version = "1.0", features = ["full"] }
 
 # UUID
 uuid = { version = "1.0", features = ["v4", "serde"] }
 
 # Time
 chrono = { version = "0.4", features = ["serde"] }
-
-[build-dependencies]
-tonic-build = "0.10"

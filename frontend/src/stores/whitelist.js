@@ -13,46 +13,29 @@ export const useWhitelistStore = defineStore('whitelist', () => {
     loading.value = true
     try {
       const response = await whitelistApi.list()
-      if (response.success) {
-        entries.value = response.data
-      }
+      entries.value = response.data
     } catch (error) {
-      console.error('Failed to fetch whitelist:', error)
-      ElMessage.error('Failed to load whitelist')
+      ElMessage.error(error.message)
     } finally {
       loading.value = false
     }
   }
 
-  async function addEntry(data) {
+  async function mutate(request, successText) {
     try {
-      const response = await whitelistApi.add(data)
-      if (response.success) {
-        ElMessage.success('Whitelist entry added')
-        await fetchWhitelist()
-        return true
-      }
+      await request()
+      ElMessage.success(successText)
+      await fetchWhitelist()
+      return true
     } catch (error) {
-      console.error('Failed to add whitelist entry:', error)
-      ElMessage.error(error?.error || 'Failed to add entry')
+      ElMessage.error(error.message)
+      return false
     }
-    return false
   }
 
-  async function removeEntry(id) {
-    try {
-      const response = await whitelistApi.remove(id)
-      if (response.success) {
-        ElMessage.success('Whitelist entry removed')
-        await fetchWhitelist()
-        return true
-      }
-    } catch (error) {
-      console.error('Failed to remove whitelist entry:', error)
-      ElMessage.error(error?.error || 'Failed to remove entry')
-    }
-    return false
-  }
+  const addEntry = (data) => mutate(() => whitelistApi.add(data), 'Whitelist entry added')
+  const updateEntry = (id, data) => mutate(() => whitelistApi.update(id, data), 'Whitelist entry updated')
+  const removeEntry = (id) => mutate(() => whitelistApi.remove(id), 'Whitelist entry removed')
 
   function openAddDialog() {
     editingEntry.value = null
@@ -66,7 +49,6 @@ export const useWhitelistStore = defineStore('whitelist', () => {
 
   function closeDialog() {
     dialogVisible.value = false
-    editingEntry.value = null
   }
 
   return {
@@ -76,6 +58,7 @@ export const useWhitelistStore = defineStore('whitelist', () => {
     editingEntry,
     fetchWhitelist,
     addEntry,
+    updateEntry,
     removeEntry,
     openAddDialog,
     openEditDialog,

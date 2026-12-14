@@ -1,12 +1,11 @@
-use anyhow::Result;
-use serde_json::Value;
 use std::collections::HashMap;
-use tracing::{debug, warn};
+use tracing::warn;
 
-use crate::models::{UsbDeviceInfo, UsbInterfaceInfo, BadUsbDetection};
+use crate::models::{BadUsbDetection, UsbDeviceInfo};
 use uuid::Uuid;
 
 /// Known device class codes (USB IF specifications)
+#[allow(dead_code)]
 pub mod class_codes {
     pub const AUDIO: u8 = 0x01;
     pub const COMMUNICATION: u8 = 0x02;
@@ -32,33 +31,18 @@ pub mod class_codes {
 }
 
 /// HID subclass codes
+#[allow(dead_code)]
 pub mod hid_subclass {
     pub const NONE: u8 = 0x00;
     pub const BOOT_INTERFACE: u8 = 0x01;
 }
 
 /// HID protocol codes
+#[allow(dead_code)]
 pub mod hid_protocol {
     pub const NONE: u8 = 0x00;
     pub const KEYBOARD: u8 = 0x01;
     pub const MOUSE: u8 = 0x02;
-}
-
-/// Mass storage subclass codes
-pub mod mass_storage_subclass {
-    pub const RBC: u8 = 0x01;
-    pub const SFF_8020I: u8 = 0x02;
-    pub const QIC_157: u8 = 0x03;
-    pub const UFI: u8 = 0x04;
-    pub const SFF_8070I: u8 = 0x05;
-    pub const SCSI: u8 = 0x06;
-}
-
-/// Mass storage protocol codes
-pub mod mass_storage_protocol {
-    pub const CBI: u8 = 0x00;
-    pub const CBI_ALT: u8 = 0x01;
-    pub const BULK_ONLY: u8 = 0x50;
 }
 
 pub struct BadUsbDetector {
@@ -68,53 +52,83 @@ pub struct BadUsbDetector {
 
 impl BadUsbDetector {
     pub fn new() -> Self {
-        let mut expected_classes = HashMap::new();
-        
-        // Known good device patterns (can be extended from database/config)
-        // Example: Yubikey (VID: 1050) should only have HID and/or CCID interfaces
-        // Example: Common storage devices (Mass Storage class only)
-        
-        Self { expected_classes }
+        // Known good device patterns are registered with add_expected_pattern, e.g. a
+        // YubiKey (VID 1050) should only expose HID and/or smart card interfaces
+        Self {
+            expected_classes: HashMap::new(),
+        }
     }
 
+    #[allow(dead_code)]
     pub fn add_expected_pattern(&mut self, vid_pid: String, expected_classes: Vec<u8>) {
-        self.expected_classes.insert(vid_pid.to_uppercase(), expected_classes);
+        self.expected_classes
+            .insert(vid_pid.to_uppercase(), expected_classes);
     }
 
     /// Analyze device for BadUSB characteristics
     pub fn analyze(&self, device: &UsbDeviceInfo) -> Vec<BadUsbDetection> {
         let mut detections = Vec::new();
-        let vid_pid = format!("{}:{}", device.vid.to_uppercase(), device.pid.to_uppercase());
+        let vid_pid = format!(
+            "{}:{}",
+            device.vid.to_uppercase(),
+            device.pid.to_uppercase()
+        );
 
         // Check 1: Device class mismatch (device declares one class but interfaces differ)
-        if device.device_class != 0x00 && device.device_class != class_codes::MISCELLANEOUS {
-            let interface_classes: Vec<u8> = device.interfaces.iter().map(|i| i.interface_class).collect();
-            if !interface_classes.contains(&device.device_class) && device.device_class != class_codes::HUB {
+        // Without a readable configuration there is nothing to compare against
+        if device.device_class != 0x00
+            && device.device_class != class_codes::MISCELLANEOUS
+            && !device.interfaces.is_empty()
+        {
+            let interface_classes: Vec<u8> = device
+                .interfaces
+                .iter()
+                .map(|i| i.interface_class)
+                .collect();
+            if !interface_classes.contains(&device.device_class)
+                && device.device_class != class_codes::HUB
+            {
                 detections.push(BadUsbDetection {
                     id: Uuid::new_v4(),
                     event_id: Uuid::nil(), // Will be set by caller
                     expected_class: Some(class_name(device.device_class)),
-                    actual_class: Some(interface_classes.iter().map(|c| class_name(*c)).collect::<Vec<_>>().join(", ")),
+                    actual_class: Some(
+                        interface_classes
+                            .iter()
+                            .map(|c| class_name(*c))
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    ),
                     expected_subclass: None,
                     actual_subclass: None,
-                    description: Some(format!("Device class {} ({}) does not match any interface class", 
-                        device.device_class, class_name(device.device_class))),
+                    description: Some(format!(
+                        "Device class {} ({}) does not match any interface class",
+                        device.device_class,
+                        class_name(device.device_class)
+                    )),
                     created_at: chrono::Utc::now(),
                 });
             }
         }
 
         // Check 2: Mass storage device with HID interfaces (classic BadUSB)
-        let has_mass_storage = device.interfaces.iter().any(|i| i.interface_class == class_codes::MASS_STORAGE);
-        let has_hid = device.interfaces.iter().any(|i| i.interface_class == class_codes::HID);
-        
+        let has_mass_storage = device
+            .interfaces
+            .iter()
+            .any(|i| i.interface_class == class_codes::MASS_STORAGE);
+        let has_hid = device
+            .interfaces
+            .iter()
+            .any(|i| i.interface_class == class_codes::HID);
+
         if has_mass_storage && has_hid {
             for iface in &device.interfaces {
                 if iface.interface_class == class_codes::HID {
                     // Check if HID claims to be keyboard/mouse
-                    if iface.interface_subclass == hid_subclass::BOOT_INTERFACE 
-                        && (iface.interface_protocol == hid_protocol::KEYBOARD 
-                            || iface.interface_protocol == hid_protocol::MOUSE) {
+                    if iface.interface_subclass == hid_subclass::BOOT_INTERFACE
+                        && (iface.interface_protocol == hid_protocol::KEYBOARD
+                            || iface.interface_protocol == hid_protocol::MOUSE)
+                    {
                         detections.push(BadUsbDetection {
                             id: Uuid::new_v4(),
                             event_id: Uuid::nil(),
@@ -131,12 +145,16 @@ impl BadUsbDetector {
         }
 
         // Check 3: Device with multiple HID interfaces where one is keyboard (keystroke injection)
-        let hid_keyboards: Vec<_> = device.interfaces.iter()
-            .filter(|i| i.interface_class == class_codes::HID 
-                && i.interface_subclass == hid_subclass::BOOT_INTERFACE
-                && i.interface_protocol == hid_protocol::KEYBOARD)
+        let hid_keyboards: Vec<_> = device
+            .interfaces
+            .iter()
+            .filter(|i| {
+                i.interface_class == class_codes::HID
+                    && i.interface_subclass == hid_subclass::BOOT_INTERFACE
+                    && i.interface_protocol == hid_protocol::KEYBOARD
+            })
             .collect();
-        
+
         if hid_keyboards.len() > 1 {
             detections.push(BadUsbDetection {
                 id: Uuid::new_v4(),
@@ -145,7 +163,10 @@ impl BadUsbDetector {
                 actual_class: Some("Multiple HID Keyboards".to_string()),
                 expected_subclass: None,
                 actual_subclass: Some("Boot Keyboard".to_string()),
-                description: Some(format!("Device has {} HID keyboard interfaces - potential keystroke injection", hid_keyboards.len())),
+                description: Some(format!(
+                    "Device has {} HID keyboard interfaces - potential keystroke injection",
+                    hid_keyboards.len()
+                )),
                 created_at: chrono::Utc::now(),
             });
         }
@@ -153,9 +174,10 @@ impl BadUsbDetector {
         // Check 4: Vendor-specific class with unexpected interfaces
         if device.device_class == class_codes::VENDOR_SPECIFIC {
             for iface in &device.interfaces {
-                if iface.interface_class == class_codes::HID 
+                if iface.interface_class == class_codes::HID
                     && iface.interface_subclass == hid_subclass::BOOT_INTERFACE
-                    && iface.interface_protocol == hid_protocol::KEYBOARD {
+                    && iface.interface_protocol == hid_protocol::KEYBOARD
+                {
                     detections.push(BadUsbDetection {
                         id: Uuid::new_v4(),
                         event_id: Uuid::nil(),
@@ -163,7 +185,10 @@ impl BadUsbDetector {
                         actual_class: Some("HID Keyboard".to_string()),
                         expected_subclass: None,
                         actual_subclass: Some("Boot Keyboard".to_string()),
-                        description: Some("Vendor-specific device presenting HID keyboard interface - suspicious".to_string()),
+                        description: Some(
+                            "Vendor-specific device presenting HID keyboard interface - suspicious"
+                                .to_string(),
+                        ),
                         created_at: chrono::Utc::now(),
                     });
                 }
@@ -177,11 +202,24 @@ impl BadUsbDetector {
                     detections.push(BadUsbDetection {
                         id: Uuid::new_v4(),
                         event_id: Uuid::nil(),
-                        expected_class: Some(expected.iter().map(|c| class_name(*c)).collect::<Vec<_>>().join(", ")),
+                        expected_class: Some(
+                            expected
+                                .iter()
+                                .map(|c| class_name(*c))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
                         actual_class: Some(class_name(iface.interface_class)),
                         expected_subclass: None,
-                        actual_subclass: Some(format!("Subclass: {}, Protocol: {}", iface.interface_subclass, iface.interface_protocol)),
-                        description: Some(format!("Interface class {} not in expected classes for device {}", class_name(iface.interface_class), vid_pid)),
+                        actual_subclass: Some(format!(
+                            "Subclass: {}, Protocol: {}",
+                            iface.interface_subclass, iface.interface_protocol
+                        )),
+                        description: Some(format!(
+                            "Interface class {} not in expected classes for device {}",
+                            class_name(iface.interface_class),
+                            vid_pid
+                        )),
                         created_at: chrono::Utc::now(),
                     });
                 }
@@ -197,21 +235,24 @@ impl BadUsbDetector {
                 actual_class: Some(format!("{} interfaces", device.interfaces.len())),
                 expected_subclass: None,
                 actual_subclass: None,
-                description: Some("Device has unusually high number of interfaces - possible enumeration attack".to_string()),
+                description: Some(
+                    "Device has unusually high number of interfaces - possible enumeration attack"
+                        .to_string(),
+                ),
                 created_at: chrono::Utc::now(),
             });
         }
 
         if !detections.is_empty() {
-            warn!("BadUSB detections for {}:{}: {} issues found", device.vid, device.pid, detections.len());
+            warn!(
+                "BadUSB detections for {}:{}: {} issues found",
+                device.vid,
+                device.pid,
+                detections.len()
+            );
         }
 
         detections
-    }
-
-    /// Quick check if device is suspicious
-    pub fn is_suspicious(&self, device: &UsbDeviceInfo) -> bool {
-        !self.analyze(device).is_empty()
     }
 }
 
@@ -239,11 +280,55 @@ fn class_name(class: u8) -> String {
         class_codes::APPLICATION_SPECIFIC => "Application Specific",
         class_codes::VENDOR_SPECIFIC => "Vendor Specific",
         _ => "Unknown",
-    }.to_string()
+    }
+    .to_string()
 }
 
 impl Default for BadUsbDetector {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::UsbInterfaceInfo;
+
+    fn device(device_class: u8, interfaces: &[(u8, u8, u8)]) -> UsbDeviceInfo {
+        UsbDeviceInfo {
+            vid: "1234".into(),
+            pid: "5678".into(),
+            serial_number: None,
+            device_class,
+            device_subclass: 0,
+            device_protocol: 0,
+            manufacturer: None,
+            product: None,
+            interfaces: interfaces
+                .iter()
+                .enumerate()
+                .map(|(n, &(class, subclass, protocol))| UsbInterfaceInfo {
+                    interface_number: n as u8,
+                    interface_class: class,
+                    interface_subclass: subclass,
+                    interface_protocol: protocol,
+                    endpoints: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn flash_drive_with_keyboard_is_suspicious() {
+        let found = BadUsbDetector::new().analyze(&device(0, &[(0x08, 6, 0x50), (0x03, 1, 1)]));
+        assert_eq!(found.len(), 1);
+    }
+
+    #[test]
+    fn plain_and_unreadable_devices_are_clean() {
+        let detector = BadUsbDetector::new();
+        assert!(detector.analyze(&device(0, &[(0x08, 6, 0x50)])).is_empty());
+        assert!(detector.analyze(&device(0x02, &[])).is_empty());
     }
 }

@@ -1,24 +1,3 @@
-// Element Plus SCSS variables override
-@forward 'element-plus/theme-chalk/src/config.scss' with (
-  $colors: (
-    'primary': (
-      'base': #409eff,
-    ),
-    'success': (
-      'base': #67c23a,
-    ),
-    'warning': (
-      'base': #e6a23c,
-    ),
-    'danger': (
-      'base': #f56c6c,
-    ),
-    'info': (
-      'base': #909399,
-    ),
-  ),
-);
-
 // Global styles
 * {
   box-sizing: border-box;

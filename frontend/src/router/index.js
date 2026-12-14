@@ -41,6 +41,10 @@ const routes = [
     component: () => import('@/views/Settings.vue'),
     meta: { title: 'Settings' }
   },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/dashboard'
+  },
 ]
 
 const router = createRouter({
@@ -48,9 +52,8 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach((to, from, next) => {
+router.afterEach((to) => {
   document.title = `${to.meta.title} | USB Device Monitor`
-  next()
 })
 
 export default router

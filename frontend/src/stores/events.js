@@ -1,67 +1,42 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
+import { ElMessage } from 'element-plus'
 import { eventsApi } from '@/api'
+
+const emptyFilters = () => ({
+  event_type: '',
+  vid: '',
+  pid: '',
+  serial_number: '',
+  user_name: '',
+  date_from: '',
+  date_to: '',
+  limit: 50,
+  offset: 0,
+})
 
 export const useEventsStore = defineStore('events', () => {
   const events = ref([])
   const total = ref(0)
   const loading = ref(false)
-  const filters = ref({
-    event_type: '',
-    vid: '',
-    pid: '',
-    serial_number: '',
-    user_name: '',
-    date_from: '',
-    date_to: '',
-    limit: 50,
-    offset: 0,
-  })
-  const stats = ref({
-    total: 0,
-    connected: 0,
-    disconnected: 0,
-    blocked: 0,
-    quarantined: 0,
-    suspicious: 0,
-    last_24h: 0,
-  })
+  const filters = ref(emptyFilters())
 
   const currentPage = computed(() => Math.floor(filters.value.offset / filters.value.limit) + 1)
-  const totalPages = computed(() => Math.ceil(total.value / filters.value.limit))
 
   async function fetchEvents() {
     loading.value = true
     try {
       const response = await eventsApi.list(filters.value)
-      if (response.success) {
-        events.value = response.data.items
-        total.value = response.data.total
-      }
+      events.value = response.data.items
+      total.value = response.data.total
+      return true
     } catch (error) {
-      console.error('Failed to fetch events:', error)
       events.value = []
       total.value = 0
+      ElMessage.error(error.message)
+      return false
     } finally {
       loading.value = false
-    }
-  }
-
-  async function fetchStats() {
-    try {
-      const response = await eventsApi.stats()
-      if (response.success) {
-        stats.value = response.data
-      }
-    } catch (error) {
-      console.error('Failed to fetch stats:', error)
-    }
-  }
-
-  function setFilter(key, value) {
-    filters.value[key] = value
-    if (key !== 'offset' && key !== 'limit') {
-      filters.value.offset = 0
     }
   }
 
@@ -70,21 +45,7 @@ export const useEventsStore = defineStore('events', () => {
   }
 
   function clearFilters() {
-    filters.value = {
-      event_type: '',
-      vid: '',
-      pid: '',
-      serial_number: '',
-      user_name: '',
-      date_from: '',
-      date_to: '',
-      limit: 50,
-      offset: 0,
-    }
-  }
-
-  async function refresh() {
-    await Promise.all([fetchEvents(), fetchStats()])
+    filters.value = { ...emptyFilters(), limit: filters.value.limit }
   }
 
   return {
@@ -92,14 +53,9 @@ export const useEventsStore = defineStore('events', () => {
     total,
     loading,
     filters,
-    stats,
     currentPage,
-    totalPages,
     fetchEvents,
-    fetchStats,
-    setFilter,
     setPage,
     clearFilters,
-    refresh,
   }
 })

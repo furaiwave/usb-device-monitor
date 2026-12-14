@@ -1,47 +1,16 @@
 <template>
   <div class="dashboard">
+    <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="mb-4" />
+
     <!-- Stats Cards -->
-    <el-row :gutter="20" class="mb-4">
-      <el-col :xs="24" :sm="12" :lg="6">
+    <el-row :gutter="20">
+      <el-col v-for="card in cards" :key="card.key" :xs="24" :sm="12" :lg="6" class="mb-4">
         <el-card class="stat-card">
           <div class="stat-content">
-            <div class="stat-icon connected"><el-icon><CheckCircle /></el-icon></div>
+            <div class="stat-icon" :class="card.key"><el-icon><component :is="card.icon" /></el-icon></div>
             <div class="stat-info">
-              <p class="stat-label">Connected</p>
-              <p class="stat-value">{{ stats.connected }}</p>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card class="stat-card">
-          <div class="stat-content">
-            <div class="stat-icon blocked"><el-icon><CloseCircle /></el-icon></div>
-            <div class="stat-info">
-              <p class="stat-label">Blocked</p>
-              <p class="stat-value">{{ stats.blocked }}</p>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card class="stat-card">
-          <div class="stat-content">
-            <div class="stat-icon quarantined"><el-icon><Lock /></el-icon></div>
-            <div class="stat-info">
-              <p class="stat-label">Quarantined</p>
-              <p class="stat-value">{{ stats.quarantined }}</p>
-            </div>
-          </div>
-        </el-card>
-      </el-col>
-      <el-col :xs="24" :sm="12" :lg="6">
-        <el-card class="stat-card">
-          <div class="stat-content">
-            <div class="stat-icon suspicious"><el-icon><WarningFilled /></el-icon></div>
-            <div class="stat-info">
-              <p class="stat-label">Suspicious (BadUSB)</p>
-              <p class="stat-value">{{ stats.suspicious }}</p>
+              <p class="stat-label">{{ card.label }}</p>
+              <p class="stat-value">{{ stats[card.key] ?? '-' }}</p>
             </div>
           </div>
         </el-card>
@@ -49,160 +18,167 @@
     </el-row>
 
     <!-- Charts Row -->
-    <el-row :gutter="20" class="mb-4">
-      <el-col :xs="24" :lg="12">
+    <el-row :gutter="20">
+      <el-col :xs="24" :lg="12" class="mb-4">
         <el-card>
-          <template #header>
-            <div class="card-header">
-              <span>Events by Type (24h)</span>
-            </div>
-          </template>
-          <div class="chart-container" ref="eventTypeChartRef"></div>
+          <template #header><span>Events by Type (24h)</span></template>
+          <div class="chart-wrapper">
+            <div class="chart-container" ref="typeChartRef"></div>
+            <el-empty v-if="!hasRecentActivity" class="chart-empty" description="No events in the last 24 hours" />
+          </div>
         </el-card>
       </el-col>
-      <el-col :xs="24" :lg="12">
+      <el-col :xs="24" :lg="12" class="mb-4">
         <el-card>
-          <template #header>
-            <div class="card-header">
-              <span>Events Timeline (24h)</span>
-            </div>
-          </template>
+          <template #header><span>Events Timeline (24h)</span></template>
           <div class="chart-container" ref="timelineChartRef"></div>
         </el-card>
       </el-col>
     </el-row>
 
     <!-- Recent Events -->
-    <el-row :gutter="20">
-      <el-col :xs="24">
-        <el-card>
-          <template #header>
-            <div class="card-header">
-              <span>Recent Events</span>
-              <el-button type="primary" size="small" @click="$router.push('/events')">View All</el-button>
-            </div>
+    <el-card>
+      <template #header>
+        <div class="card-header">
+          <span>Recent Events</span>
+          <el-button type="primary" size="small" @click="$router.push('/events')">View All</el-button>
+        </div>
+      </template>
+      <el-table :data="recentEvents" border stripe style="width: 100%">
+        <el-table-column label="Time" width="180">
+          <template #default="scope">{{ formatDateTime(scope.row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="Type" width="130">
+          <template #default="scope">
+            <el-tag :type="eventTag(scope.row.event_type)">{{ scope.row.event_type }}</el-tag>
           </template>
-          <el-table :data="recentEvents" border stripe style="width: 100%">
-            <el-table-column prop="created_at" label="Time" width="180">
-              <template #default="scope">
-                {{ formatDate(scope.row.created_at) }}
-              </template>
-            </el-table-column>
-            <el-table-column prop="event_type" label="Type" width="120">
-              <template #default="scope">
-                <el-tag :type="getEventTypeTag(scope.row.event_type)">
-                  {{ scope.row.event_type }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="vid" label="VID" width="80" />
-            <el-table-column prop="pid" label="PID" width="80" />
-            <el-table-column prop="product" label="Product" min-width="150" />
-            <el-table-column prop="serial_number" label="Serial" min-width="120" />
-            <el-table-column prop="action_taken" label="Action" width="120" />
-            <el-table-column prop="user_name" label="User" width="120" />
-            <el-table-column label="Details" min-width="200">
-              <template #default="scope">
-                <el-tooltip :content="scope.row.details || 'No details'" placement="top">
-                  <span>{{ scope.row.details || '-' }}</span>
-                </el-tooltip>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-card>
-      </el-col>
-    </el-row>
+        </el-table-column>
+        <el-table-column prop="vid" label="VID" width="80" />
+        <el-table-column prop="pid" label="PID" width="80" />
+        <el-table-column prop="product" label="Product" min-width="150" />
+        <el-table-column prop="serial_number" label="Serial" min-width="120" />
+        <el-table-column prop="action_taken" label="Action" width="140" />
+        <el-table-column prop="user_name" label="User" width="120" />
+        <el-table-column prop="details" label="Details" min-width="200" show-overflow-tooltip />
+      </el-table>
+    </el-card>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref, computed } from 'vue'
-import { useEventsStore } from '@/stores/events'
+import { onMounted, onUnmounted, ref, computed } from 'vue'
 import * as echarts from 'echarts'
-import { CheckCircle, CloseCircle, Lock, WarningFilled } from '@element-plus/icons-vue'
+import { CircleCheck, CircleClose, Lock, WarningFilled } from '@element-plus/icons-vue'
+import { eventsApi } from '@/api'
+import { formatDateTime, eventTag } from '@/utils/format'
 
-const eventsStore = useEventsStore()
-const eventTypeChartRef = ref(null)
+const SERIES = [
+  { key: 'connected', name: 'Connected', color: '#67C23A' },
+  { key: 'disconnected', name: 'Disconnected', color: '#409EFF' },
+  { key: 'blocked', name: 'Blocked', color: '#F56C6C' },
+  { key: 'quarantined', name: 'Quarantined', color: '#E6A23C' },
+  { key: 'suspicious', name: 'Suspicious', color: '#909399' },
+]
+
+const cards = [
+  { key: 'connected', label: 'Allowed Connections', icon: CircleCheck },
+  { key: 'blocked', label: 'Blocked', icon: CircleClose },
+  { key: 'quarantined', label: 'Quarantined', icon: Lock },
+  { key: 'suspicious', label: 'Suspicious (BadUSB)', icon: WarningFilled },
+]
+
+const stats = ref({})
+const recentEvents = ref([])
+const timeline = ref([])
+const errorText = ref('')
+const typeChartRef = ref(null)
 const timelineChartRef = ref(null)
-let eventTypeChart = null
+
+let typeChart = null
 let timelineChart = null
+let resizeObserver = null
+let refreshTimer = null
 
-const stats = computed(() => eventsStore.stats)
-const recentEvents = computed(() => eventsStore.events.slice(0, 10))
+const totals = computed(() => SERIES.map((series) => ({
+  ...series,
+  value: timeline.value.reduce((sum, bucket) => sum + bucket[series.key], 0),
+})))
+const hasRecentActivity = computed(() => totals.value.some((series) => series.value > 0))
 
-onMounted(async () => {
-  await eventsStore.fetchStats()
-  await eventsStore.fetchEvents()
-  initCharts()
+async function load() {
+  try {
+    const [statsResponse, eventsResponse, timelineResponse] = await Promise.all([
+      eventsApi.stats(),
+      eventsApi.list({ limit: 10 }),
+      eventsApi.timeline(),
+    ])
+    stats.value = statsResponse.data
+    recentEvents.value = eventsResponse.data.items
+    timeline.value = timelineResponse.data
+    errorText.value = ''
+    updateCharts()
+  } catch (error) {
+    errorText.value = error.message
+  }
+}
+
+function updateCharts() {
+  typeChart?.setOption({
+    tooltip: { trigger: 'item' },
+    legend: { bottom: 0, left: 'center' },
+    series: [{
+      name: 'Events',
+      type: 'pie',
+      radius: ['40%', '65%'],
+      center: ['50%', '43%'],
+      itemStyle: { borderRadius: 10, borderColor: '#fff', borderWidth: 2 },
+      label: { show: false },
+      data: totals.value
+        .filter((series) => series.value > 0)
+        .map((series) => ({ value: series.value, name: series.name, itemStyle: { color: series.color } })),
+    }],
+  }, true)
+
+  timelineChart?.setOption({
+    tooltip: { trigger: 'axis' },
+    legend: { bottom: 0 },
+    grid: { left: 24, right: 32, top: 16, bottom: 56, containLabel: true },
+    xAxis: {
+      type: 'category',
+      boundaryGap: false,
+      data: timeline.value.map((bucket) =>
+        new Date(bucket.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+    },
+    yAxis: { type: 'value', minInterval: 1 },
+    series: SERIES.map((series) => ({
+      name: series.name,
+      type: 'line',
+      data: timeline.value.map((bucket) => bucket[series.key]),
+      itemStyle: { color: series.color },
+    })),
+  }, true)
+}
+
+onMounted(() => {
+  typeChart = echarts.init(typeChartRef.value)
+  timelineChart = echarts.init(timelineChartRef.value)
+  resizeObserver = new ResizeObserver(() => {
+    typeChart?.resize()
+    timelineChart?.resize()
+  })
+  resizeObserver.observe(typeChartRef.value)
+  resizeObserver.observe(timelineChartRef.value)
+  load()
+  refreshTimer = setInterval(load, 10000)
 })
 
-function initCharts() {
-  // Event Type Distribution Chart
-  if (eventTypeChartRef.value) {
-    eventTypeChart = echarts.init(eventTypeChartRef.value)
-    eventTypeChart.setOption({
-      tooltip: { trigger: 'item' },
-      legend: { bottom: 0, left: 'center' },
-      series: [{
-        name: 'Events',
-        type: 'pie',
-        radius: ['40%', '70%'],
-        avoidLabelOverlap: false,
-        itemStyle: { borderRadius: 10, borderColor: '#fff', borderWidth: 2 },
-        label: { show: false, position: 'center' },
-        emphasis: { label: { show: true, fontSize: 20, fontWeight: 'bold' } },
-        labelLine: { show: false },
-        data: [
-          { value: stats.value.connected, name: 'Connected', itemStyle: { color: '#67C23A' } },
-          { value: stats.value.blocked, name: 'Blocked', itemStyle: { color: '#F56C6C' } },
-          { value: stats.value.quarantined, name: 'Quarantined', itemStyle: { color: '#E6A23C' } },
-          { value: stats.value.suspicious, name: 'Suspicious', itemStyle: { color: '#909399' } },
-        ],
-      }],
-    })
-  }
-
-  // Timeline Chart (mock data for now)
-  if (timelineChartRef.value) {
-    timelineChart = echarts.init(timelineChartRef.value)
-    const hours = Array.from({ length: 24 }, (_, i) => `${i}:00`)
-    timelineChart.setOption({
-      tooltip: { trigger: 'axis' },
-      legend: { data: ['Connected', 'Blocked', 'Quarantined', 'Suspicious'], bottom: 0 },
-      grid: { left: '3%', right: '4%', bottom: '15%', containLabel: true },
-      xAxis: { type: 'category', boundaryGap: false, data: hours },
-      yAxis: { type: 'value' },
-      series: [
-        { name: 'Connected', type: 'line', smooth: true, data: generateMockData(24, 5), itemStyle: { color: '#67C23A' } },
-        { name: 'Blocked', type: 'line', smooth: true, data: generateMockData(24, 2), itemStyle: { color: '#F56C6C' } },
-        { name: 'Quarantined', type: 'line', smooth: true, data: generateMockData(24, 1), itemStyle: { color: '#E6A23C' } },
-        { name: 'Suspicious', type: 'line', smooth: true, data: generateMockData(24, 0.5), itemStyle: { color: '#909399' } },
-      ],
-    })
-  }
-}
-
-function generateMockData(length, max) {
-  return Array.from({ length }, () => Math.floor(Math.random() * max))
-}
-
-function formatDate(dateStr) {
-  const date = new Date(dateStr)
-  return date.toLocaleString()
-}
-
-function getEventTypeTag(type) {
-  const tags = {
-    connected: 'success',
-    disconnected: 'info',
-    blocked: 'danger',
-    quarantined: 'warning',
-    approved: 'success',
-    whitelisted: 'success',
-    suspicious: 'danger',
-  }
-  return tags[type] || 'info'
-}
+onUnmounted(() => {
+  clearInterval(refreshTimer)
+  resizeObserver?.disconnect()
+  typeChart?.dispose()
+  timelineChart?.dispose()
+  typeChart = timelineChart = null
+})
 </script>
 
 <style lang="scss" scoped>
@@ -216,6 +192,7 @@ function getEventTypeTag(type) {
       .stat-icon {
         width: 48px;
         height: 48px;
+        flex-shrink: 0;
         border-radius: 12px;
         display: flex;
         align-items: center;
@@ -232,12 +209,22 @@ function getEventTypeTag(type) {
       }
     }
   }
-  
+
+  .chart-wrapper {
+    position: relative;
+  }
+
   .chart-container {
     height: 300px;
     width: 100%;
   }
-  
+
+  .chart-empty {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+  }
+
   .card-header {
     display: flex;
     justify-content: space-between;

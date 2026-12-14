@@ -1,314 +1,109 @@
 <template>
   <div class="settings-view">
-    <div class="page-header">
-      <h2>Settings</h2>
+    <el-alert
+      type="info"
+      show-icon
+      :closable="false"
+      class="mb-4"
+      title="Settings are read from the .env file when the backend starts"
+      description="To change a value, edit .env and restart the backend. This page shows what the running service actually uses."
+    />
+
+    <el-alert v-if="errorText" :title="errorText" type="error" show-icon :closable="false" class="mb-4" />
+
+    <div v-loading="loading">
+      <el-card v-for="group in groups" :key="group.title" class="mb-4">
+        <template #header><h3>{{ group.title }}</h3></template>
+        <el-descriptions :column="1" border>
+          <el-descriptions-item v-for="item in group.items" :key="item.label" :label="item.label" label-class-name="settings-label">
+            <span>{{ item.value }}</span>
+            <code v-if="item.variable" class="variable">{{ item.variable }}</code>
+          </el-descriptions-item>
+        </el-descriptions>
+      </el-card>
     </div>
-
-    <el-card class="mb-4">
-      <template #header>
-        <h3>General Settings</h3>
-      </template>
-      <el-form :model="generalSettings" label-width="200px" class="settings-form">
-        <el-form-item label="Quarantine Enabled">
-          <el-switch v-model="generalSettings.quarantine_enabled" active-value="true" inactive-value="false" />
-        </el-form-item>
-        <el-form-item label="Auto-block Suspicious Devices">
-          <el-switch v-model="generalSettings.auto_block_suspicious" active-value="true" inactive-value="false" />
-        </el-form-item>
-        <el-form-item label="Scan Interval (seconds)">
-          <el-input-number v-model="generalSettings.scan_interval" :min="1" :max="60" :step="1" style="width: 100px" />
-        </el-form-item>
-        <el-form-item label="Log Level">
-          <el-select v-model="generalSettings.log_level" style="width: 150px">
-            <el-option label="Debug" value="debug" />
-            <el-option label="Info" value="info" />
-            <el-option label="Warn" value="warn" />
-            <el-option label="Error" value="error" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="saveGeneralSettings">
-            <el-icon><Save /></el-icon>
-            Save General Settings
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
-
-    <el-card class="mb-4">
-      <template #header>
-        <h3>Database Configuration</h3>
-      </template>
-      <el-form :model="dbSettings" label-width="200px" class="settings-form">
-        <el-form-item label="Database Host">
-          <el-input v-model="dbSettings.host" placeholder="localhost" style="width: 300px" />
-        </el-form-item>
-        <el-form-item label="Database Port">
-          <el-input-number v-model="dbSettings.port" :min="1" :max="65535" style="width: 120px" />
-        </el-form-item>
-        <el-form-item label="Database Name">
-          <el-input v-model="dbSettings.name" placeholder="usb_monitor" style="width: 300px" />
-        </el-form-item>
-        <el-form-item label="Username">
-          <el-input v-model="dbSettings.user" placeholder="usb_monitor" style="width: 300px" />
-        </el-form-item>
-        <el-form-item label="Password">
-          <el-input v-model="dbSettings.password" type="password" placeholder="******" style="width: 300px" show-password />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="testDbConnection">
-            <el-icon><Connection /></el-icon>
-            Test Connection
-          </el-button>
-          <el-button type="primary" @click="saveDbSettings">
-            <el-icon><Save /></el-icon>
-            Save Database Settings
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
-
-    <el-card class="mb-4">
-      <template #header>
-        <h3>API Server Configuration</h3>
-      </template>
-      <el-form :model="apiSettings" label-width="200px" class="settings-form">
-        <el-form-item label="API Host">
-          <el-input v-model="apiSettings.host" placeholder="0.0.0.0" style="width: 200px" />
-        </el-form-item>
-        <el-form-item label="API Port">
-          <el-input-number v-model="apiSettings.port" :min="1" :max="65535" style="width: 120px" />
-        </el-form-item>
-        <el-form-item label="CORS Enabled">
-          <el-switch v-model="apiSettings.cors_enabled" active-value="true" inactive-value="false" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" @click="saveApiSettings">
-            <el-icon><Save /></el-icon>
-            Save API Settings
-          </el-button>
-        </el-form-item>
-      </el-form>
-    </el-card>
-
-    <el-card class="mb-4">
-      <template #header>
-        <h3>System Information</h3>
-      </template>
-      <el-descriptions :column="2" border>
-        <el-descriptions-item label="Backend Version">{{ systemInfo.backend_version }}</el-descriptions-item>
-        <el-descriptions-item label="Frontend Version">{{ systemInfo.frontend_version }}</el-descriptions-item>
-        <el-descriptions-item label="Database">{{ systemInfo.database }}</el-descriptions-item>
-        <el-descriptions-item label="Platform">{{ systemInfo.platform }}</el-descriptions-item>
-        <el-descriptions-item label="Node.js Version">{{ systemInfo.node_version }}</el-descriptions-item>
-        <el-descriptions-item label="Rust Version">{{ systemInfo.rust_version }}</el-descriptions-item>
-        <el-descriptions-item label="Uptime">{{ systemInfo.uptime }}</el-descriptions-item>
-        <el-descriptions-item label="Memory Usage">{{ systemInfo.memory_usage }}</el-descriptions-item>
-      </el-descriptions>
-    </el-card>
-
-    <el-card>
-      <template #header>
-        <h3>Danger Zone</h3>
-      </template>
-      <div class="danger-zone">
-        <el-button type="danger" @click="clearAllEvents" :loading="clearingEvents">
-          <el-icon><Delete /></el-icon>
-          Clear All Events
-        </el-button>
-        <el-button type="danger" @click="resetWhitelist" :loading="resettingWhitelist">
-          <el-icon><Refresh /></el-icon>
-          Reset Whitelist
-        </el-button>
-        <el-button type="danger" @click="restartService" :loading="restartingService">
-          <el-icon><Reload /></el-icon>
-          Restart USB Monitor Service
-        </el-button>
-      </div>
-    </el-card>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Save, Connection, Delete, Refresh, Reload } from '@element-plus/icons-vue'
+import { ref, computed, onMounted } from 'vue'
+import { settingsApi } from '@/api'
 
-const generalSettings = reactive({
-  quarantine_enabled: true,
-  auto_block_suspicious: true,
-  scan_interval: 2,
-  log_level: 'info',
-})
+const settings = ref(null)
+const loading = ref(false)
+const errorText = ref('')
 
-const dbSettings = reactive({
-  host: 'localhost',
-  port: 3306,
-  name: 'usb_monitor',
-  user: 'usb_monitor',
-  password: '',
-})
-
-const apiSettings = reactive({
-  host: '0.0.0.0',
-  port: 8080,
-  cors_enabled: true,
-})
-
-const systemInfo = reactive({
-  backend_version: '1.0.0',
-  frontend_version: '1.0.0',
-  database: 'MySQL 8.0',
-  platform: 'Unknown',
-  node_version: 'N/A',
-  rust_version: 'N/A',
-  uptime: 'N/A',
-  memory_usage: 'N/A',
-})
-
-const clearingEvents = ref(false)
-const resettingWhitelist = ref(false)
-const restartingService = ref(false)
-
-onMounted(() => {
-  loadSettings()
-  loadSystemInfo()
-})
-
-function loadSettings() {
-  // Load from localStorage or API
-  const saved = localStorage.getItem('settings')
-  if (saved) {
-    const parsed = JSON.parse(saved)
-    Object.assign(generalSettings, parsed.general)
-    Object.assign(dbSettings, parsed.db)
-    Object.assign(apiSettings, parsed.api)
-  }
-}
-
-function loadSystemInfo() {
-  // In real app, fetch from API
-  systemInfo.platform = navigator.platform
-  systemInfo.node_version = '18.x (simulated)'
-  systemInfo.rust_version = '1.75 (simulated)'
-  systemInfo.uptime = '2h 34m (simulated)'
-  systemInfo.memory_usage = '245 MB / 512 MB (simulated)'
-}
-
-function saveGeneralSettings() {
-  saveSettings()
-  ElMessage.success('General settings saved')
-}
-
-function saveDbSettings() {
-  saveSettings()
-  ElMessage.success('Database settings saved (requires service restart)')
-}
-
-function saveApiSettings() {
-  saveSettings()
-  ElMessage.success('API settings saved (requires service restart)')
-}
-
-function saveSettings() {
-  const settings = {
-    general: { ...generalSettings },
-    db: { ...dbSettings },
-    api: { ...apiSettings },
-  }
-  localStorage.setItem('settings', JSON.stringify(settings))
-}
-
-async function testDbConnection() {
-  ElMessage.info('Testing database connection...')
-  // In real app, call API endpoint
-  await new Promise(resolve => setTimeout(resolve, 1000))
-  ElMessage.success('Database connection successful!')
-}
-
-async function clearAllEvents() {
+onMounted(async () => {
+  loading.value = true
   try {
-    await ElMessageBox.confirm(
-      'This will permanently delete ALL event logs. This action cannot be undone.',
-      'Confirm Clear All Events',
-      { confirmButtonText: 'Delete All', cancelButtonText: 'Cancel', type: 'warning' }
-    )
-    clearingEvents.value = true
-    // In real app, call API
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    ElMessage.success('All events cleared')
-  } catch {
-    // Cancelled
+    const response = await settingsApi.get()
+    settings.value = response.data
+  } catch (error) {
+    errorText.value = error.message
   } finally {
-    clearingEvents.value = false
+    loading.value = false
   }
+})
+
+function formatUptime(seconds) {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  return `${hours}h ${minutes}m`
 }
 
-async function resetWhitelist() {
-  try {
-    await ElMessageBox.confirm(
-      'This will remove ALL whitelist entries. This action cannot be undone.',
-      'Confirm Reset Whitelist',
-      { confirmButtonText: 'Reset', cancelButtonText: 'Cancel', type: 'warning' }
-    )
-    resettingWhitelist.value = true
-    // In real app, call API
-    await new Promise(resolve => setTimeout(resolve, 1000))
-    ElMessage.success('Whitelist reset')
-  } catch {
-    // Cancelled
-  } finally {
-    resettingWhitelist.value = false
-  }
-}
-
-async function restartService() {
-  try {
-    await ElMessageBox.confirm(
-      'This will restart the USB monitor service. Active connections may be interrupted.',
-      'Confirm Service Restart',
-      { confirmButtonText: 'Restart', cancelButtonText: 'Cancel', type: 'warning' }
-    )
-    restartingService.value = true
-    // In real app, call API
-    await new Promise(resolve => setTimeout(resolve, 2000))
-    ElMessage.success('Service restarted')
-  } catch {
-    // Cancelled
-  } finally {
-    restartingService.value = false
-  }
-}
-
-// Import ElMessageBox
-import { ElMessageBox } from 'element-plus'
+const groups = computed(() => {
+  const s = settings.value
+  if (!s) return []
+  const onOff = (value) => (value ? 'Enabled' : 'Disabled')
+  return [
+    {
+      title: 'Device Control',
+      items: [
+        { label: 'Quarantine', value: onOff(s.quarantine_enabled), variable: 'QUARANTINE_ENABLED' },
+        { label: 'Auto-block suspicious devices', value: onOff(s.auto_block_suspicious), variable: 'AUTO_BLOCK_SUSPICIOUS' },
+        { label: 'Scan interval', value: `${s.scan_interval} s`, variable: 'SCAN_INTERVAL' },
+        { label: 'Log level', value: s.log_level, variable: 'RUST_LOG' },
+      ],
+    },
+    {
+      title: 'Connections',
+      items: [
+        { label: 'API address', value: s.api_addr, variable: 'API_ADDR' },
+        { label: 'Database', value: s.database, variable: 'DATABASE_URL' },
+      ],
+    },
+    {
+      title: 'System Information',
+      items: [
+        { label: 'Backend version', value: s.backend_version },
+        { label: 'MySQL version', value: s.database_version },
+        { label: 'Platform', value: s.platform },
+        { label: 'Uptime', value: formatUptime(s.uptime_seconds) },
+      ],
+    },
+  ]
+})
 </script>
 
 <style lang="scss" scoped>
 .settings-view {
-  .page-header {
-    margin-bottom: 20px;
-    h2 { margin: 0; font-size: 20px; font-weight: 500; }
-  }
-  
-  .settings-form {
-    .el-form-item__label {
-      font-weight: 500;
-    }
-  }
-  
-  .danger-zone {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 12px;
-    padding: 8px 0;
-  }
-  
+  max-width: 900px;
+
   h3 {
-    margin: 0 0 16px;
+    margin: 0;
     font-size: 16px;
     font-weight: 600;
     color: #303133;
+  }
+
+  :deep(.settings-label) {
+    width: 240px;
+  }
+
+  .variable {
+    float: right;
+    color: #909399;
+    font-size: 12px;
   }
 }
 </style>

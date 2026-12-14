@@ -3,6 +3,7 @@ name: CI/CD Pipeline
 on:
   push:
     branches: [main, develop]
+    tags: ['v*']
   pull_request:
     branches: [main]
 
@@ -33,7 +34,7 @@ jobs:
             ~/.cargo/bin
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
-            target
+            backend/target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
       
       - name: Install system dependencies
@@ -59,7 +60,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: usb-monitor-backend
-          path: target/release/usb-device-monitor
+          path: backend/target/release/usb-device-monitor
           retention-days: 7
 
   # Frontend Tests
@@ -93,7 +94,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: usb-monitor-frontend
-          path: ../backend/static
+          path: backend/static
           retention-days: 7
 
   # Integration Test
@@ -123,7 +124,15 @@ jobs:
     
     steps:
       - uses: actions/checkout@v4
-      
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install script dependencies
+        run: npm install
+
       - name: Download backend
         uses: actions/download-artifact@v4
         with:
@@ -187,43 +196,6 @@ jobs:
           DB_PASSWORD: usb_monitor
           DB_NAME: usb_monitor
 
-  # Docker Build
-  docker-build:
-    name: Docker Build
-    runs-on: ubuntu-latest
-    needs: [backend-test, frontend-test]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    
-    steps:
-      - uses: actions/checkout@v4
-      
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-      
-      - name: Login to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      
-      - name: Build and push backend
-        uses: docker/build-push-action@v5
-        with:
-          context: ./backend
-          push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/usb-monitor-backend:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      
-      - name: Build and push frontend
-        uses: docker/build-push-action@v5
-        with:
-          context: ./frontend
-          push: true
-          tags: ${{ secrets.DOCKERHUB_USERNAME }}/usb-monitor-frontend:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
   # Release
   release:
     name: Create Release
@@ -231,9 +203,12 @@ jobs:
     needs: [backend-test, frontend-test, integration-test]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     
+    permissions:
+      contents: write
+
     steps:
       - uses: actions/checkout@v4
-      
+
       - name: Download backend
         uses: actions/download-artifact@v4
         with:
@@ -249,13 +224,10 @@ jobs:
       - name: Create release archive
         run: |
           cd release
-          tar -czf usb-monitor-${{ github.ref_name }}-linux.tar.gz backend usb-monitor
-          zip -r usb-monitor-${{ github.ref_name }}-windows.zip backend usb-monitor
+          tar -czf usb-monitor-${{ github.ref_name }}-linux.tar.gz backend frontend
       
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v1
         with:
-          files: |
-            release/usb-monitor-${{ github.ref_name }}-linux.tar.gz
-            release/usb-monitor-${{ github.ref_name }}-windows.zip
+          files: release/usb-monitor-${{ github.ref_name }}-linux.tar.gz
           generate_release_notes: true
